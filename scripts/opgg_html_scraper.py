@@ -346,11 +346,11 @@ class OPGGHTMLScraper:
                         if len(spells) >= 2:
                             break
 
-        # Fallback
+        # Fallback - return placeholder if parsing failed
         if not spells:
             spells = [
-                {'name': 'Flash', 'pick_rate': '99%', 'win_rate': ''},
-                {'name': 'Heal', 'pick_rate': '85%', 'win_rate': ''}
+                {'name': 'Flash', 'pick_rate': '', 'win_rate': ''},
+                {'name': 'Heal', 'pick_rate': '', 'win_rate': ''}
             ]
 
         return spells

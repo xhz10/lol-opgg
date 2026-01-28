@@ -1,7 +1,6 @@
 {
   "permissions": {
     "allow": [
-      "Bash(git init)",
       "Bash(git add:*)"
     ]
   }

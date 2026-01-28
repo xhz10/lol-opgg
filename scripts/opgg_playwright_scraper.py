@@ -18,14 +18,107 @@ from scripts.cache_manager import CacheManager
 class OPGGPlaywrightScraper:
     """Fetches champion data using Playwright (bypasses CloudFront)."""
 
+    # Chinese to English name mapping (class-level for reuse)
+    CN_TO_EN = {
+        '破败王者之刃': 'Blade of the Ruined King',
+        '海妖杀手': 'Kraken Slayer',
+        '不朽盾弓': 'Immortal Shieldbow',
+        '幻影之舞': 'Phantom Dancer',
+        '无尽之刃': 'Infinity Edge',
+        '疾射火炮': 'Rapid Firecannon',
+        '卢安娜的飓风': "Runaan's Hurricane",
+        '兰德里的折磨': "Liandry's Torment",
+        '兰德里之折磨': "Liandry's Torment",
+        '日炎圣盾': 'Sunfire Cape',
+        '深渊面具': 'Abyssal Mask',
+        '荆棘之甲': 'Thornmail',
+        '振奋盔甲': 'Spirit Visage',
+        '狂徒铠甲': "Warmog's Armor",
+        '石像鬼石板甲': 'Gargoyle Stoneplate',
+        '千变者贾修': 'Hullbreaker',
+        '泰坦愤怒': "Titan's Resolve",
+        '霜火护手': 'Frostfire Gauntlet',
+        '涡轮炼金罐': 'Turbo Chemtank',
+        '神圣分离者': 'Divine Sunderer',
+        '多兰之刃': "Doran's Blade",
+        '多兰之盾': "Doran's Shield",
+        '多兰之戒': "Doran's Ring",
+        '复用型药水': 'Refillable Potion',
+        '黑暗封印': 'Dark Seal',
+        '大天使之杖': "Archangel's Staff",
+        '炽天使之拥': "Rabadon's Deathcap",
+        '虚空之杖': 'Void Staff',
+        '沙漏': "Zhonya's Hourglass",
+        '中娅': "Zhonya's Hourglass",
+        '吸蓝刀': 'Essence Reaver',
+        '死亡之舞': "Death's Dance",
+        '守护天使': 'Guardian Angel',
+        '狂战士胫甲': "Berserker's Greaves",
+        '水银之靴': "Mercury's Treads",
+        '铁板靴': 'Plated Steelcaps',
+        '三速鞋': 'Ionian Boots',
+        '凡性的提醒': "Lord Dominik's Regards",
+        '饮血剑': 'Bloodthirster',
+        '智慧末刃': "Wit's End",
+        '多米尼克领主的致意': "Lord Dominik's Regards",
+        '三相之力': 'Trinity Force',
+        '冰霜之心': 'Frozen Heart',
+        '冰脉护手': 'Iceborn Gauntlet',
+        '亡者的板甲': "Dead Man's Plate",
+        '兰顿之兆': "Randuin's Omen",
+        '日蚀': 'Eclipse',
+        '巨蛇之牙': "Serpent's Fang",
+        '玛莫提乌斯之噬': "Maw of Malmortius",
+        '赛瑞尔达的怨恨': "Seraph's Embrace",
+        '致命节奏': 'Lethal Tempo',
+        '征服者': 'Conqueror',
+        '强攻': 'Press the Attack',
+        '迅捷步法': 'Fleet Footwork',
+        '相位猛冲': 'Phase Rush',
+        '不灭之握': 'Grasp of the Undying',
+        '余震': 'Aftershock',
+        '守护者': 'Guardian',
+        '生命之泉': 'Font of Life',
+        '调节': 'Conditioning',
+        '复苏之风': 'Revitalize',
+        '坚定': 'Unflinching',
+        '凯旋': 'Triumph',
+        '传说：欢欣': 'Legend: Alacrity',
+        '传说：韧性': 'Legend: Tenacity',
+        '致命一击': 'Last Stand',
+        '砍倒': 'Cut Down',
+        '弑君者': 'Slasher',
+        '猛然冲击': 'Sudden Impact',
+        '眼球收集器': 'Eyeball Collection',
+        '寻宝猎人': 'Treasure Hunter',
+        '无情猎手': 'Relentless Hunter',
+        '灵光披风': 'Stormrage',
+        '迅捷': 'Nimbus Cloak',
+        '绝对专注': 'Absolute Focus',
+        '焦灼': 'Scorch',
+        '水上行走': 'Waterwalking',
+        '掠食者': 'Predator',
+    }
+
     def __init__(self, tier=None, region="zh-cn", headless: bool = None):
         """Initialize scraper. Auto-detects if running in headless environment."""
         self.tier = tier or DEFAULT_TIER
         self.region = region
-        # Auto-dectect: use True for services, False for interactive
+        # Auto-detect: use True for headless servers, False for interactive/desktop
         import os
-        display = os.environ.get('DISPLAY')
-        self.headless = headless if headless is not None else (display is None or not display.startswith('/'))
+        import platform
+
+        if headless is not None:
+            # Explicit override
+            self.headless = headless
+        elif platform.system() == 'Darwin' or platform.system() == 'Windows':
+            # Show browser window on macOS and Windows desktop
+            self.headless = False
+        else:
+            # Linux servers typically use headless
+            display = os.environ.get('DISPLAY')
+            self.headless = display is None or not display.startswith('/')
+
         self.cache = CacheManager()
 
     def get_champion_data(self, champion_name: str, tier: str = None, use_cache: bool = True) -> Dict:
@@ -93,8 +186,37 @@ class OPGGPlaywrightScraper:
                 print(f"  Loading page with Playwright (headless={self.headless})...")
                 page.goto(url, wait_until='domcontentloaded', timeout=60000)
 
-                # Wait for content to load
-                time.sleep(8)
+                # Check for CloudFlare verification page
+                print("  Checking for CloudFlare verification...")
+                verification_detected = False
+                for attempt in range(15):  # Wait up to 30 seconds (reduced from 60)
+                    page_title = page.title()
+                    page_text = page.content()[:5000]  # Get first 5KB of content
+
+                    if 'Just a moment' in page_title or '验证' in page_text or \
+                       'checking your browser' in page_text.lower() or \
+                       'challenge' in page_text.lower():
+                        if not verification_detected:
+                            print("\n  ⚠️  CloudFlare verification detected!")
+                            print("  请在浏览器中完成人机验证...")
+                            verification_detected = True
+                        time.sleep(2)
+                        continue
+                    else:
+                        if verification_detected:
+                            print("  ✓ Verification passed! Continuing...")
+                        break
+                else:
+                    print("  Warning: Verification timeout, trying anyway...")
+
+                # Wait for content to load - wait for key elements
+                print("  Waiting for data to load...")
+                try:
+                    page.wait_for_selector('.champion-build__item, [class*="item"]', timeout=10000)
+                    time.sleep(2)  # Reduced from 5
+                except Exception as e:
+                    print(f"  Warning: Could not find item elements, waiting fixed time...")
+                    time.sleep(5)  # Reduced from 12
 
                 # Get HTML and parse
                 html = page.content()
@@ -106,11 +228,14 @@ class OPGGPlaywrightScraper:
                     'champion': champion_name,
                     'tier': tier,
                     'items': self._parse_items(soup, text),
-                    'runes': self._parse_runes(text),
+                    'runes': self._parse_runes(soup, text),
                     'counters': self._parse_counters(text),
                     'skills': self._parse_skills(text),
-                    'summoner_spells': self._parse_spells(text)
+                    'summoner_spells': self._parse_spells(soup, text)
                 }
+
+                # Post-process: translate Chinese names to English
+                result = self._translate_chinese_names(result)
 
                 browser.close()
                 return result
@@ -118,6 +243,64 @@ class OPGGPlaywrightScraper:
         except Exception as e:
             print(f"  Playwright error: {e}")
             return {'error': str(e)}
+
+    def _translate_chinese_names(self, result: Dict) -> Dict:
+        """Post-process: translate Chinese names to English in the result."""
+        if result.get('error'):
+            return result
+
+        def translate_name(name: str) -> str:
+            if not name or name == 'Unknown':
+                return name
+            return self.CN_TO_EN.get(name, name)
+
+        def translate_list(items: list) -> list:
+            result = []
+            for item in items:
+                if isinstance(item, dict):
+                    new_item = {}
+                    for k, v in item.items():
+                        if k == 'name' and isinstance(v, str):
+                            new_item[k] = translate_name(v)
+                        else:
+                            new_item[k] = v
+                    result.append(new_item)
+                elif isinstance(item, str):
+                    result.append(translate_name(item))
+            return result
+
+        # Translate items
+        if 'items' in result:
+            for category in ['starter', 'boots', 'core']:
+                if category in result['items']:
+                    result['items'][category] = translate_list(result['items'][category])
+
+        # Translate runes
+        if 'runes' in result:
+            if 'primary' in result['runes']:
+                if 'keystones' in result['runes']['primary']:
+                    for keystone in result['runes']['primary']['keystones']:
+                        if 'name' in keystone:
+                            keystone['name'] = translate_name(keystone['name'])
+            if 'secondary' in result['runes']:
+                if 'runes' in result['runes']['secondary']:
+                    result['runes']['secondary']['runes'] = translate_list(
+                        result['runes']['secondary']['runes']
+                    )
+
+        # Translate counters
+        if 'counters' in result:
+            for category in ['weak_against', 'strong_against']:
+                if category in result['counters']:
+                    result['counters'][category] = translate_list(
+                        result['counters'][category]
+                    )
+
+        # Translate summoner spells
+        if 'summoner_spells' in result:
+            result['summoner_spells'] = translate_list(result['summoner_spells'])
+
+        return result
 
     def _parse_items(self, soup, text: str) -> Dict:
         """Parse items from HTML (soup) and text content."""
@@ -132,31 +315,9 @@ class OPGGPlaywrightScraper:
             for img in container.find_all('img', alt=True):
                 alt = img.get('alt', '')
                 if alt and len(alt) > 3 and 'icon' not in alt.lower():
-                    # Translate Chinese to English
-                    cn_to_en = {
-                        '破败王者之刃': 'Blade of the Ruined King',
-                        '海妖杀手': 'Kraken Slayer',
-                        '不朽盾弓': 'Immortal Shieldbow',
-                        '幻影之舞': 'Phantom Dancer',
-                        '无尽之刃': 'Infinity Edge',
-                        '疾射火炮': 'Rapid Firecannon',
-                        '卢安娜的飓风': 'Runaan\'s Hurricane',
-                        '吸蓝刀': 'Essence Reaver',
-                        '死亡之舞': 'Death\'s Dance',
-                        '守护天使': 'Guardian Angel',
-                        '多兰之刃': 'Doran\'s Blade',
-                        '多兰之盾': 'Doran\'s Shield',
-                        '狂战士胫甲': 'Berserker\'s Greaves',
-                        '水银之靴': 'Mercury\'s Treads',
-                        '铁板靴': 'Plated Steelcaps',
-                        '三速鞋': 'Ionian Boots',
-                        '凡性的提醒': 'Lord Dominik\'s Regards',
-                        '饮血剑': 'Bloodthirster',
-                        '智慧末刃': 'Wit\'s End',
-                        '多米尼克领主的致意': 'Lord Dominik\'s Regards'
-                    }
-                    if alt in cn_to_en:
-                        names.append(cn_to_en[alt])
+                    # Use class-level translation dictionary
+                    if alt in self.CN_TO_EN:
+                        names.append(self.CN_TO_EN[alt])
                     elif alt not in names:
                         names.append(alt)
 
@@ -187,8 +348,20 @@ class OPGGPlaywrightScraper:
         # Starter items - use text regex for rates
         starter_match = re.search(r'起始装备\s+(\d+\.?\d+)\s*%\s+([\d,]+)\s+场次\s+(\d+\.?\d+)\s*%', text)
         if starter_match:
+            # Try to find actual starter item name from HTML
+            starter_section = soup.find(string=re.compile(r'起始装备|Starter'))
+            starter_name = 'Unknown Starter'
+            if starter_section:
+                parent = starter_section.find_parent()
+                if parent:
+                    names = find_item_names(parent)
+                    for name in names:
+                        if name not in ['icon', 'Icon'] and len(name) > 3:
+                            starter_name = name
+                            break
+
             items['starter'].append({
-                'name': 'Doran\'s Blade',
+                'name': starter_name,
                 'pick_rate': starter_match.group(1) + '%',
                 'win_rate': starter_match.group(3) + '%'
             })
@@ -198,13 +371,16 @@ class OPGGPlaywrightScraper:
         if boots_match:
             # Try to find actual boot name from HTML
             boot_sections = soup.find_all(string=re.compile(r'鞋子|Boots'))
-            boot_name = 'Berserker\'s Greaves'  # default
+            boot_name = 'Unknown Boots'
             for section in boot_sections:
                 parent = section.find_parent()
                 if parent:
                     names = find_item_names(parent)
-                    if names:
-                        boot_name = names[0]
+                    for name in names:
+                        if name not in ['icon', 'Icon', 'Boots', '鞋子'] and len(name) > 3:
+                            boot_name = name
+                            break
+                    if boot_name != 'Unknown Boots':
                         break
 
             items['boots'].append({
@@ -258,7 +434,48 @@ class OPGGPlaywrightScraper:
                             '水银之靴': 'Mercury\'s Treads',
                             '铁板靴': 'Plated Steelcaps',
                             '三速鞋': 'Ionian Boots',
-                            '智慧末刃': 'Wit\'s End'
+                            '智慧末刃': 'Wit\'s End',
+                            # Tank/AP items
+                            '兰德里的折磨': 'Liandry\'s Torment',
+                            '兰德里之折磨': 'Liandry\'s Torment',
+                            '日炎圣盾': 'Sunfire Cape',
+                            '深渊面具': 'Abyssal Mask',
+                            '荆棘之甲': 'Thornmail',
+                            '振奋盔甲': 'Spirit Visage',
+                            '狂徒铠甲': 'Warmog\'s Armor',
+                            '石像鬼石板甲': 'Gargoyle Stoneplate',
+                            '千变者贾修': 'Hullbreaker',
+                            '泰坦愤怒': 'Titan\'s Resolve',
+                            '霜火护手': 'Frostfire Gauntlet',
+                            '涡轮炼金罐': 'Turbo Chemtank',
+                            '神圣分离者': 'Divine Sunderer',
+                            '三相之力': 'Trinity Force',
+                            '渴血战斧': 'Goredrinker',
+                            '黑色切割者': 'Black Cleaver',
+                            '血手': 'Sterak\'s Gage',
+                            '收集者': 'The Collector',
+                            '赛瑞尔达的怨恨': 'Seraphine\'s',
+                            '多兰之刃': 'Doran\'s Blade',
+                            '多兰之盾': 'Doran\'s Shield',
+                            '多兰之戒': 'Doran\'s Ring',
+                            '复用型药水': 'Refillable Potion',
+                            '黑暗封印': 'Dark Seal',
+                            '女神之泪': 'Tear of the Goddess',
+                            '魔宗': 'Muramana',
+                            '魔切': 'Muramana',
+                            '大天使之杖': 'Archangel\'s Staff',
+                            '炽天使之拥': 'Rabadon\'s Deathcap',
+                            '虚空之杖': 'Void Staff',
+                            '灭世帽': 'Rabadon\'s Deathcap',
+                            '法穿棒': 'Void Staff',
+                            '沙漏': 'Zhonya\'s Hourglass',
+                            '中娅': 'Zhonya\'s Hourglass',
+                            '复活甲': 'Guardian Angel',
+                            '夜之锋刃': 'Edge of Night',
+                            '巨蛇之牙': 'Serpent\'s Fang',
+                            '炼金朋克链锯': 'Axiom Arc',
+                            '收集灵魂': 'Crown of the Shattered Queen',
+                            '残疫': 'Malignance'
                         }
                         en_name = cn_to_en.get(alt, alt)
                         if en_name not in seen_items and 'icon' not in alt.lower() and '药水' not in alt:
@@ -324,31 +541,106 @@ class OPGGPlaywrightScraper:
 
         return items
 
-    def _parse_runes(self, text: str) -> Dict:
-        """Parse runes from text content."""
+    def _parse_runes(self, soup, text: str) -> Dict:
+        """Parse runes from HTML (soup) and text content."""
         runes = {
             'primary': {'path': '', 'keystones': [], 'runes': []},
             'secondary': {'path': '', 'runes': []},
             'shards': []
         }
 
-        # Look for rune paths
-        if '精密' in text:
-            runes['primary']['path'] = 'Precision'
-            runes['primary']['keystones'].append({'name': 'Lethal Tempo'})
-        elif '巫术' in text:
-            runes['primary']['path'] = 'Sorcery'
-            runes['primary']['keystones'].append({'name': 'Arcane Comet'})
-        elif '主宰' in text:
-            runes['primary']['path'] = 'Domination'
-            runes['primary']['keystones'].append({'name': 'Dark Harvest'})
+        # Mapping for rune paths (Chinese to English)
+        path_mapping = {
+            '精密': 'Precision',
+            '巫术': 'Sorcery',
+            '主宰': 'Domination',
+            '坚决': 'Resolve',
+            '启迪': 'Inspiration'
+        }
 
-        if '坚决' in text:
-            runes['secondary']['path'] = 'Resolve'
-        elif '启迪' in text:
-            runes['secondary']['path'] = 'Inspiration'
-        elif '精密' in text and runes['primary']['path'] != 'Precision':
-            runes['secondary']['path'] = 'Precision'
+        # Keystone mapping
+        keystone_mapping = {
+            '精密': {
+                '致命节奏': 'Lethal Tempo',
+                '强攻': 'Conqueror',
+                '迅捷步法': 'Fleet Footwork',
+                '征服者': 'Conqueror'
+            },
+            '巫术': {
+                '奥术彗星': 'Arcane Comet',
+                '相位猛冲': 'Phase Rush',
+                '电刑': 'Electrocute',
+                '召唤：艾黎': 'Summon Aery',
+                '灵光披风': 'Guardian'
+            },
+            '主宰': {
+                '黑暗收割': 'Dark Harvest',
+                '掠食者': 'Predator',
+                '电刑': 'Electrocute'
+            },
+            '坚决': {
+                '不灭之握': 'Grasp of the Undying',
+                '余震': 'Aftershock',
+                '守护者': 'Guardian'
+            },
+            '启迪': {
+                '启封的秘籍': 'Unsealed Spellbook',
+                '冰川增幅': 'Glacial Augment',
+                '行窃预兆': 'Kleptomancy'
+            }
+        }
+
+        # Try to find rune section in HTML first
+        rune_section = soup.find(string=re.compile(r'符文配置|Runes'))
+        if rune_section:
+            parent = rune_section.find_parent()
+            if parent:
+                # Look for keystone name in the rune section
+                parent_text = parent.get_text()
+                for cn_path, en_path in path_mapping.items():
+                    if cn_path in parent_text:
+                        runes['primary']['path'] = en_path
+                        # Find the actual keystone
+                        for cn_keystone, en_keystone in keystone_mapping.get(cn_path, {}).items():
+                            if cn_keystone in parent_text:
+                                runes['primary']['keystones'].append({'name': en_keystone})
+                                break
+                        if not runes['primary']['keystones']:
+                            # Fallback: use first keystone from mapping
+                            first_keystone = list(keystone_mapping.get(cn_path, {}).values())[0] if keystone_mapping.get(cn_path) else 'Unknown'
+                            runes['primary']['keystones'].append({'name': first_keystone})
+                        break
+
+        # If HTML parsing didn't work, use text-based fallback
+        if not runes['primary']['path']:
+            for cn_path, en_path in path_mapping.items():
+                if cn_path in text:
+                    runes['primary']['path'] = en_path
+                    # Try to find actual keystone in text
+                    found_keystone = False
+                    for cn_keystone, en_keystone in keystone_mapping.get(cn_path, {}).items():
+                        if cn_keystone in text:
+                            runes['primary']['keystones'].append({'name': en_keystone})
+                            found_keystone = True
+                            break
+                    if not found_keystone:
+                        # Default keystones for each path
+                        defaults = {
+                            'Precision': 'Lethal Tempo',
+                            'Sorcery': 'Arcane Comet',
+                            'Domination': 'Dark Harvest',
+                            'Resolve': 'Grasp of the Undying',
+                            'Inspiration': 'Unsealed Spellbook'
+                        }
+                        runes['primary']['keystones'].append({'name': defaults.get(en_path, 'Unknown')})
+                    break
+
+        # Secondary path
+        for cn_path, en_path in path_mapping.items():
+            if cn_path in text and en_path != runes['primary']['path']:
+                # Check if it's a secondary path (usually appears after primary)
+                runes['secondary']['path'] = en_path
+                break
 
         return runes
 
@@ -393,19 +685,65 @@ class OPGGPlaywrightScraper:
 
         return skills
 
-    def _parse_spells(self, text: str) -> List[Dict]:
-        """Parse summoner spells from text content."""
+    def _parse_spells(self, soup, text: str) -> List[Dict]:
+        """Parse summoner spells from HTML (soup) and text content."""
         spells = []
 
-        # Look for summoner spell section
-        spell_match = re.search(r'召唤师技能\s+(\d+\.?\d+).*?(\d+\.?\d+)%', text)
-        if spell_match:
-            spells.append({'name': 'Flash', 'pick_rate': spell_match.group(1) + '%', 'win_rate': ''})
+        # Spell name mapping (Chinese to English)
+        spell_mapping = {
+            '闪现': 'Flash',
+            '治疗': 'Heal',
+            '点燃': 'Ignite',
+            '虚弱': 'Exhaust',
+            '屏障': 'Barrier',
+            '传送': 'Teleport',
+            '惩戒': 'Smite',
+            '幽灵疾步': 'Ghost',
+            '净化': 'Cleanse',
+            '衰竭': 'Exhaust',
+            '海克斯闪现': 'Hexflash',
+            '标记': 'Poro Throw'
+        }
 
-        # Second spell - usually Heal for ADC
-        heal_match = re.search(r'(\d+\.?\d+)%.*?49\.?\d*%|治疗|Heal', text)
-        if heal_match:
-            spells.append({'name': 'Heal', 'pick_rate': '', 'win_rate': ''})
+        # Method 1: Find spell section in HTML
+        spell_section = soup.find(string=re.compile(r'召唤师技能|Summoner'))
+        if spell_section:
+            parent = spell_section.find_parent(['div', 'section', 'table', 'tbody', 'tr'])
+            if parent:
+                section_text = parent.get_text()
+                found_spells = set()
+                for cn_spell, en_spell in spell_mapping.items():
+                    if cn_spell in section_text and en_spell not in found_spells:
+                        rate_match = re.search(rf'(\d+\.?\d+)\s*%.*?{re.escape(cn_spell)}|{re.escape(cn_spell)}.*?(\d+\.?\d+)\s*%', section_text)
+                        pick_rate = ''
+                        if rate_match:
+                            pick_rate = (rate_match.group(1) or rate_match.group(2) or '') + '%'
+                        spells.append({'name': en_spell, 'pick_rate': pick_rate, 'win_rate': ''})
+                        found_spells.add(en_spell)
+                        if len(spells) >= 2:
+                            break
+
+        # Method 2: Search entire page for spell images
+        if len(spells) < 2:
+            # Look for img tags with spell-related src or alt
+            spell_imgs = soup.find_all('img', src=re.compile(r'summoner|spell', re.I))
+            for img in spell_imgs[:10]:
+                alt = img.get('alt', '') or img.get('title', '')
+                for cn_spell, en_spell in spell_mapping.items():
+                    if cn_spell in alt and en_spell not in {s['name'] for s in spells}:
+                        spells.append({'name': en_spell, 'pick_rate': '', 'win_rate': ''})
+                        if len(spells) >= 2:
+                            break
+
+        # Method 3: Use text content
+        if len(spells) < 2:
+            found_names = {s['name'] for s in spells}
+            for cn_spell, en_spell in spell_mapping.items():
+                if en_spell not in found_names and cn_spell in text:
+                    spells.append({'name': en_spell, 'pick_rate': '', 'win_rate': ''})
+                    found_names.add(en_spell)
+                    if len(spells) >= 2:
+                        break
 
         return spells
 
