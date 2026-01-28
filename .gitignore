@@ -1,0 +1,54 @@
+# Cache files
+data/cache/*.json
+!.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+ENV/
+env/
+
+# Environment
+.env
+.env.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+tmp/
+temp/
+
+# Debug files
+debug_screenshot.png
+vayne_screenshot.png
+vayne_page_content.txt
+
+# pytest
+.pytest_cache/
+.coverage
+htmlcov/
+
+# pip
+.pip-build-cache/
+
+# type checking
+.ruff_cache/
+.mypy_cache/
+
+# Keep empty directories
+!.gitkeep
